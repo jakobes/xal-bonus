@@ -92,7 +92,11 @@ pub fn aggregate_months(
     transactions: &[Transaction],
     config: &Config,
 ) -> Vec<MonthSummary> {
-    let last_date = transactions.iter().map(|t| t.date).max();
+    let last_date = transactions
+        .iter()
+        .filter(|t| is_billable(t, &config.vacation_activity_name))
+        .map(|t| t.date)
+        .max();
 
     ALL_MONTH_KEYS
         .iter()
@@ -104,8 +108,18 @@ pub fn aggregate_months(
                 None => true,
             };
 
+            let month_transactions: Vec<&Transaction> = transactions
+                .iter()
+                .filter(|t| t.date >= start && t.date < end)
+                .collect();
+
+            let vacation_hours: f64 = month_transactions
+                .iter()
+                .filter(|t| t.activity_name == config.vacation_activity_name)
+                .map(|t| t.hours)
+                .sum();
+
             if projected {
-                let vacation_hours = 0.0;
                 let deductible_hours = 0.0;
                 let billed_hours =
                     (capacity_hours - vacation_hours) * config.expected_billing_percentage;
@@ -119,17 +133,6 @@ pub fn aggregate_months(
                     projected: true,
                 }
             } else {
-                let month_transactions: Vec<&Transaction> = transactions
-                    .iter()
-                    .filter(|t| t.date >= start && t.date < end)
-                    .collect();
-
-                let vacation_hours: f64 = month_transactions
-                    .iter()
-                    .filter(|t| t.activity_name == config.vacation_activity_name)
-                    .map(|t| t.hours)
-                    .sum();
-
                 let deductible_hours: f64 = month_transactions
                     .iter()
                     .filter(|t| is_deductible(t))
@@ -282,5 +285,85 @@ mod tests {
         assert!((jul.deductible_hours - 7.5).abs() < 1e-9); // one "unntatt i bonusberegning" row
         assert!((jul.billed_hours - 56.5).abs() < 1e-9);
         assert!((jul.billed_nok - 109384.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn future_vacation_row_does_not_mark_intervening_months_as_actual() {
+        use crate::transaction::Transaction;
+        let transactions = vec![
+            Transaction {
+                date: ymd(2026, 7, 5),
+                project_number: Some(470),
+                activity_name: "Expert Consultant 2026".to_string(),
+                hours: 7.5,
+                amount: 10000.0,
+            },
+            Transaction {
+                date: ymd(2026, 12, 20),
+                project_number: None,
+                activity_name: "Ferie".to_string(),
+                hours: 7.5,
+                amount: 0.0,
+            },
+        ];
+        let config = base_config();
+        let summaries = aggregate_months(2026, &transactions, &config);
+
+        let jul = summaries.iter().find(|s| s.key == MonthKey::Jul).unwrap();
+        assert!(!jul.projected);
+
+        for key in [MonthKey::Aug, MonthKey::Sep, MonthKey::Oct, MonthKey::Nov] {
+            let month = summaries.iter().find(|s| s.key == key).unwrap();
+            assert!(
+                month.projected,
+                "{key:?} must stay projected despite the future Ferie booking in December"
+            );
+            let expected_billed_hours =
+                (month.capacity_hours - month.vacation_hours) * config.expected_billing_percentage;
+            assert!(
+                (month.billed_hours - expected_billed_hours).abs() < 1e-9,
+                "{key:?} should use the estimation formula, not real billed transactions"
+            );
+        }
+    }
+
+    #[test]
+    fn projected_month_uses_real_future_vacation_hours_in_estimate() {
+        use crate::transaction::Transaction;
+        let transactions = vec![
+            Transaction {
+                date: ymd(2026, 10, 5),
+                project_number: Some(470),
+                activity_name: "Expert Consultant 2026".to_string(),
+                hours: 7.5,
+                amount: 10000.0,
+            },
+            Transaction {
+                date: ymd(2026, 12, 20),
+                project_number: None,
+                activity_name: "Ferie".to_string(),
+                hours: 7.5,
+                amount: 0.0,
+            },
+        ];
+        let config = base_config();
+        let summaries = aggregate_months(2026, &transactions, &config);
+
+        let dec = summaries
+            .iter()
+            .find(|s| s.key == MonthKey::DecSecondHalf)
+            .unwrap();
+
+        assert!(dec.projected);
+        assert!((dec.vacation_hours - 7.5).abs() < 1e-9);
+        assert_eq!(dec.deductible_hours, 0.0);
+
+        let expected_billed_hours =
+            (dec.capacity_hours - dec.vacation_hours) * config.expected_billing_percentage;
+        assert!((dec.billed_hours - expected_billed_hours).abs() < 1e-9);
+        assert!(
+            (dec.billed_nok - expected_billed_hours * config.primary_rate_nok_per_hour).abs()
+                < 1e-9
+        );
     }
 }

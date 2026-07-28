@@ -30,6 +30,17 @@ fn period_label(name: PeriodName) -> &'static str {
     }
 }
 
+/// Collapses negative zero to positive zero for display. `-0.0 == 0.0` in Rust,
+/// so this only affects formatting (e.g. printing "-0.0"), never comparisons or
+/// arithmetic upstream.
+fn normalize_zero(v: f64) -> f64 {
+    if v == 0.0 {
+        0.0
+    } else {
+        v
+    }
+}
+
 pub fn render(
     summaries: &[MonthSummary],
     periods: &[PeriodBonus],
@@ -39,7 +50,7 @@ pub fn render(
 
     out.push_str("Month        Capacity  Vacation  Billed h  Billed NOK  Billable %\n");
     for month in summaries {
-        let vacation_days = month.vacation_hours / 7.5;
+        let vacation_days = normalize_zero(month.vacation_hours / 7.5);
         let billable_fraction = if month.capacity_hours > 0.0 {
             month.billed_hours / month.capacity_hours * 100.0
         } else {
@@ -85,7 +96,8 @@ pub fn render(
     ));
     out.push_str(&format!("{:<20} {:>12.2}\n", "Total", total));
 
-    let total_vacation_days: f64 = summaries.iter().map(|m| m.vacation_hours).sum::<f64>() / 7.5;
+    let total_vacation_days: f64 =
+        normalize_zero(summaries.iter().map(|m| m.vacation_hours).sum::<f64>() / 7.5);
     let total_capacity: f64 = summaries.iter().map(|m| m.capacity_hours).sum();
     let total_billed_hours: f64 = summaries.iter().map(|m| m.billed_hours).sum();
     let total_billable_fraction = if total_capacity > 0.0 {
@@ -207,6 +219,28 @@ mod tests {
         assert!(report.contains("(projected)"));
         assert!(report.contains("January-remainder"));
         assert!(report.contains("39174.11"));
+    }
+
+    #[test]
+    fn negative_zero_vacation_hours_render_as_positive_zero() {
+        let summaries = vec![month(MonthKey::Jan, 160.0, -0.0, 100.0, 150_000.0, false)];
+        let report = render(
+            &summaries,
+            &[],
+            &PeriodBonus {
+                name: PeriodName::JanuaryRemainder,
+                nok: 0.0,
+                projected: false,
+            },
+        );
+        assert!(
+            !report.contains("-0.0"),
+            "report should not contain a negative-zero rendering: {report}"
+        );
+        assert!(
+            report.contains(" 0.0 "),
+            "expected a plain zero rendering: {report}"
+        );
     }
 
     #[test]
