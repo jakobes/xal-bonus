@@ -1,3 +1,4 @@
+pub mod bonus;
 pub mod calendar;
 pub mod config;
 pub mod months;
