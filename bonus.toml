@@ -1,0 +1,26 @@
+employee_number = 8
+year = 2026
+
+g_value_h1 = 124028          # G value, Jan-Jun
+g_value_h2 = 130160          # G value, Jul-Dec (changes ~May 1) -- TODO: confirm 2026 H2 value
+ground_salary_factor_h1 = 6.5
+ground_salary_factor_h2 = 6.5
+
+expected_billing_percentage = 0.75   # used only to project incomplete months
+primary_rate_nok_per_hour = 1500     # used only to price projected hours
+
+vacation_activity_name = "Ferie"
+
+[[internal_rate]]
+project_number = 292
+activity_name = "Mentor-2023"
+nok_per_hour = 1750
+
+# Project 470 ("Team KMA" / "Expert Consultant 2026") deliberately has no internal_rate entry
+# yet: the real NOK/hour rate is not confirmed (see design spec's "Open items to verify"). Until
+# it's filled in, those transactions keep their own CSV Belop, which is the correct-so-far price.
+# Once the rate is confirmed, add:
+# [[internal_rate]]
+# project_number = 470
+# activity_name = "Expert Consultant 2026"
+# nok_per_hour = <confirmed rate>
