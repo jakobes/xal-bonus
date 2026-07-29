@@ -45,6 +45,8 @@ pub fn render(
     summaries: &[MonthSummary],
     periods: &[PeriodBonus],
     january_remainder: &PeriodBonus,
+    pension_periods: &[PeriodBonus],
+    pension_january_remainder: &PeriodBonus,
 ) -> String {
     let mut out = String::new();
 
@@ -70,31 +72,39 @@ pub fn render(
     }
 
     out.push('\n');
-    out.push_str("Period               Bonus (NOK)\n");
+    out.push_str("Period               Bonus (NOK)  Pension (NOK)\n");
     let mut total = 0.0;
-    for period in periods {
+    let mut pension_total = 0.0;
+    for (period, pension_period) in periods.iter().zip(pension_periods.iter()) {
         total += period.nok;
+        pension_total += pension_period.nok;
         let marker = if period.projected { " (projected)" } else { "" };
         out.push_str(&format!(
-            "{:<20} {:>12.2}{}\n",
+            "{:<20} {:>12.2} {:>14.2}{}\n",
             period_label(period.name),
             period.nok,
+            pension_period.nok,
             marker
         ));
     }
     total += january_remainder.nok;
+    pension_total += pension_january_remainder.nok;
     let jan_marker = if january_remainder.projected {
         " (projected)"
     } else {
         ""
     };
     out.push_str(&format!(
-        "{:<20} {:>12.2}{}\n",
+        "{:<20} {:>12.2} {:>14.2}{}\n",
         period_label(january_remainder.name),
         january_remainder.nok,
+        pension_january_remainder.nok,
         jan_marker
     ));
-    out.push_str(&format!("{:<20} {:>12.2}\n", "Total", total));
+    out.push_str(&format!(
+        "{:<20} {:>12.2} {:>14.2}\n",
+        "Total", total, pension_total
+    ));
 
     let total_vacation_days: f64 =
         normalize_zero(summaries.iter().map(|m| m.vacation_hours).sum::<f64>() / 7.5);
@@ -118,6 +128,24 @@ pub fn render(
         total_vacation_days, total_billable_fraction, total, annual_marker
     ));
     out.push_str("* = estimated from expected billing % (no CSV data for this month yet)\n");
+
+    let pension_accumulated: f64 = periods
+        .iter()
+        .zip(pension_periods.iter())
+        .filter(|(period, _)| !period.projected)
+        .map(|(_, pension_period)| pension_period.nok)
+        .sum::<f64>()
+        + if january_remainder.projected {
+            0.0
+        } else {
+            pension_january_remainder.nok
+        };
+    let pension_projected_remainder = pension_total - pension_accumulated;
+
+    out.push_str(&format!(
+        "Pension: accumulated so far = {:.2}, projected remainder = {:.2}, total projected annual pension = {:.2}\n",
+        pension_accumulated, pension_projected_remainder, pension_total
+    ));
 
     out
 }
@@ -178,16 +206,55 @@ mod tests {
         ]
     }
 
+    fn sample_january_remainder() -> PeriodBonus {
+        PeriodBonus {
+            name: PeriodName::JanuaryRemainder,
+            nok: 39_174.11,
+            projected: true,
+        }
+    }
+
+    fn sample_pension_periods() -> Vec<PeriodBonus> {
+        vec![
+            PeriodBonus {
+                name: PeriodName::Q1,
+                nok: 5_000.0,
+                projected: false,
+            },
+            PeriodBonus {
+                name: PeriodName::Q2,
+                nok: 4_500.0,
+                projected: false,
+            },
+            PeriodBonus {
+                name: PeriodName::Q3,
+                nok: 5_200.0,
+                projected: false,
+            },
+            PeriodBonus {
+                name: PeriodName::Q4Partial,
+                nok: 2_600.0,
+                projected: true,
+            },
+        ]
+    }
+
+    fn sample_pension_january_remainder() -> PeriodBonus {
+        PeriodBonus {
+            name: PeriodName::JanuaryRemainder,
+            nok: 1_900.0,
+            projected: true,
+        }
+    }
+
     #[test]
     fn month_rows_show_label_and_projection_marker() {
         let report = render(
             &sample_summaries(),
             &sample_periods(),
-            &PeriodBonus {
-                name: PeriodName::JanuaryRemainder,
-                nok: 39_174.11,
-                projected: true,
-            },
+            &sample_january_remainder(),
+            &sample_pension_periods(),
+            &sample_pension_january_remainder(),
         );
         let jan_line = report
             .lines()
@@ -207,11 +274,9 @@ mod tests {
         let report = render(
             &sample_summaries(),
             &sample_periods(),
-            &PeriodBonus {
-                name: PeriodName::JanuaryRemainder,
-                nok: 39_174.11,
-                projected: true,
-            },
+            &sample_january_remainder(),
+            &sample_pension_periods(),
+            &sample_pension_january_remainder(),
         );
         assert!(report.contains("Q1"));
         assert!(report.contains("99897.32"));
@@ -222,10 +287,52 @@ mod tests {
     }
 
     #[test]
+    fn period_rows_show_pension_column() {
+        let report = render(
+            &sample_summaries(),
+            &sample_periods(),
+            &sample_january_remainder(),
+            &sample_pension_periods(),
+            &sample_pension_january_remainder(),
+        );
+        assert!(report.contains("Pension (NOK)"));
+        let q1_line = report
+            .lines()
+            .find(|l| l.trim_start().starts_with("Q1"))
+            .unwrap();
+        assert!(
+            q1_line.contains("5000.00"),
+            "Q1 line should show its pension figure: {q1_line}"
+        );
+    }
+
+    #[test]
+    fn annual_summary_reports_accumulated_and_projected_pension() {
+        let report = render(
+            &sample_summaries(),
+            &sample_periods(),
+            &sample_january_remainder(),
+            &sample_pension_periods(),
+            &sample_pension_january_remainder(),
+        );
+        // Non-projected pension periods: Q1 (5000) + Q2 (4500) + Q3 (5200) = 14700
+        // Projected: Q4-partial (2600) + January-remainder (1900) = 4500
+        assert!(report.contains("Pension: accumulated so far = 14700.00"));
+        assert!(report.contains("projected remainder = 4500.00"));
+        assert!(report.contains("total projected annual pension = 19200.00"));
+    }
+
+    #[test]
     fn negative_zero_vacation_hours_render_as_positive_zero() {
         let summaries = vec![month(MonthKey::Jan, 160.0, -0.0, 100.0, 150_000.0, false)];
         let report = render(
             &summaries,
+            &[],
+            &PeriodBonus {
+                name: PeriodName::JanuaryRemainder,
+                nok: 0.0,
+                projected: false,
+            },
             &[],
             &PeriodBonus {
                 name: PeriodName::JanuaryRemainder,
@@ -248,11 +355,9 @@ mod tests {
         let report = render(
             &sample_summaries(),
             &sample_periods(),
-            &PeriodBonus {
-                name: PeriodName::JanuaryRemainder,
-                nok: 39_174.11,
-                projected: true,
-            },
+            &sample_january_remainder(),
+            &sample_pension_periods(),
+            &sample_pension_january_remainder(),
         );
         assert!(report.contains("Total"));
         assert!(report.contains("(partially projected)"));
