@@ -33,10 +33,7 @@ pub fn run(csv_path: &Path, config_path: &Path) -> Result<String, Box<dyn std::e
         .iter()
         .map(|period| pension::compute_period_pension(period.name, &summaries, &config, period))
         .collect();
-    let pension_q4_full =
-        pension::compute_period_pension(bonus::PeriodName::Q4Full, &summaries, &config, &q4_full);
-    let pension_q4_partial = pension_periods.last().expect("Q4Partial is always present");
-    let pension_jan_remainder = bonus::january_remainder(pension_q4_partial, &pension_q4_full);
+    let pension_jan_remainder = pension::compute_january_remainder_pension(&config, &jan_remainder);
 
     Ok(output::render(
         &summaries,
