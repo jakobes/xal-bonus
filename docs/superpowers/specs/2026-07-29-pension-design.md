@@ -31,10 +31,31 @@ A period's pension is marked `projected` exactly when that period's bonus is pro
 carries over `PeriodBonus.projected` from the underlying bonus period unchanged) — pension
 projection tracks bonus projection because the pension base includes the bonus.
 
-January-remainder pension = pension(Q4-full) − pension(Q4-partial), computed the same way the
-existing `bonus::january_remainder` derives the bonus January-remainder. This reuses that function
-as-is (it is already generic over `PeriodBonus` and does a plain NOK subtraction), so pension needs
-no separate remainder function.
+**January-remainder pension is NOT `pension(Q4-full) − pension(Q4-partial)`.** That was the original
+plan, and it is wrong once `pension_rate_low` and `pension_rate_high` diverge: pension is a tiered
+(non-linear) function of its base, so subtracting two independently-tiered period totals does not
+recover the tiered contribution on the actual January payment — it double-counts the threshold gap
+between the two periods, and can go negative. (It is a coincidental no-op today only because both
+rates are `0.05`, making the tiering linear.)
+
+Instead, January-remainder pension is computed directly, the same way any other period's pension is,
+but scoped to exactly the one month that differs between Q4-partial and Q4-full — `DecSecondHalf`
+(the set difference of `months_for_period(Q4Full)` and `months_for_period(Q4Partial)` is exactly
+`[DecSecondHalf]`) — using the bonus January-remainder (`bonus::january_remainder`'s result, i.e.
+the actual NOK amount paid out in January) as that period's "bonus":
+
+- base = `ground_salary_for_month(DecSecondHalf, config)` (always `0.0`, kept in the formula for
+  symmetry with `compute_period_pension` rather than special-cased away) + the bonus
+  January-remainder's `nok`.
+- threshold = `7.1 * g_value_for_month(DecSecondHalf, config) / 12` — the single month's share of
+  OTP headroom, i.e. exactly the headroom Q4-partial's calculation did not already consume.
+- Same tiered split as any other period.
+- `projected` = the bonus January-remainder's `projected` flag, unchanged.
+
+This reduces to the original `pension(Q4-full) − pension(Q4-partial)` formula's *value* exactly when
+`pension_rate_low == pension_rate_high` (verified: both simplify to `bonus_jan_remainder.nok * rate`
+in that case), so it changes no currently-rendered number under today's flat-5% config — it only
+fixes the behavior once the rates diverge.
 
 ## Config changes
 
@@ -63,12 +84,18 @@ this tool's config values are all manually-sourced numbers with no safe default.
     tiers, and returns a `PeriodBonus` (reusing the existing struct — pension is "an NOK amount per
     period, possibly projected", exactly what `PeriodBonus` already models) with
     `projected: period_bonus.projected`.
+  - `pub fn compute_january_remainder_pension(config: &Config, bonus_jan_remainder: &PeriodBonus) -> PeriodBonus`
+    — computes January-remainder pension directly against the single `DecSecondHalf` month (see
+    "January-remainder pension" above), rather than subtracting two tiered period totals.
 - `src/lib.rs`:
-  - After computing the existing bonus `periods` (`Vec<PeriodBonus>`, Q1/Q2/Q3/Q4-partial),
-    `q4_full`, and `jan_remainder`, compute the parallel pension values: `pension_periods` (map
-    `compute_period_pension` over `periods`), `pension_q4_full` (`compute_period_pension` for
-    `Q4Full`), `pension_jan_remainder` (via
-    `bonus::january_remainder(pension_periods.last(), &pension_q4_full)`).
+  - `q4_full` (bonus) and `jan_remainder` (bonus, via
+    `bonus::january_remainder(q4_partial,   &q4_full)`) are unchanged — pension still needs the
+    bonus January-remainder's `nok`/`projected` as an input.
+  - After computing the existing bonus `periods` (`Vec<PeriodBonus>`, Q1/Q2/Q3/Q4-partial) and
+    `jan_remainder`, compute the parallel pension values: `pension_periods` (map
+    `compute_period_pension` over `periods`) and `pension_jan_remainder` (via
+    `pension::compute_january_remainder_pension(&config, &jan_remainder)`). `pension_q4_full` is no
+    longer computed — it existed only to feed the old subtraction-based remainder.
   - Pass `pension_periods` and `pension_jan_remainder` into `output::render` alongside the existing
     bonus arguments.
 - `src/output.rs`:
@@ -85,6 +112,11 @@ this tool's config values are all manually-sourced numbers with no safe default.
   (only `pension_rate_low` applies), a period straddling the threshold (both rates apply, once rates
   diverge in a test fixture even though production config has them equal), a period with a projected
   month (flag propagation), and the `DecSecondHalf` zero-ground-salary-but-nonzero-threshold case.
+  For `compute_january_remainder_pension`: with divergent rates and a base above the
+  `DecSecondHalf`-only threshold, assert the result is non-negative and equals
+  `min(base, threshold) * pension_rate_low + max(base - threshold, 0.0) * pension_rate_high` — this
+  is the case that would have caught the original subtraction-based bug (it produced a negative
+  value under the same inputs).
 - `lib.rs` / integration test: extend `tests/integration_real_data.rs` to assert pension figures are
   present in the rendered report for the real-data fixture (spot-check one period's value against a
   hand-computed figure, the same way the existing bonus integration test presumably does).
