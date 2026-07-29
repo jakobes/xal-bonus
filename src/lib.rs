@@ -1,0 +1,32 @@
+pub mod bonus;
+pub mod calendar;
+pub mod config;
+pub mod months;
+pub mod output;
+pub mod transaction;
+
+use std::path::Path;
+
+pub fn run(csv_path: &Path, config_path: &Path) -> Result<String, Box<dyn std::error::Error>> {
+    let config = config::load(config_path)?;
+    let mut transactions = transaction::load_transactions(csv_path, config.employee_number)?;
+    transaction::apply_internal_rates(&mut transactions, &config.internal_rate);
+    let summaries = months::aggregate_months(config.year, &transactions, &config);
+
+    let quarter_names = [
+        bonus::PeriodName::Q1,
+        bonus::PeriodName::Q2,
+        bonus::PeriodName::Q3,
+        bonus::PeriodName::Q4Partial,
+    ];
+    let periods: Vec<bonus::PeriodBonus> = quarter_names
+        .iter()
+        .map(|&name| bonus::compute_period_bonus(name, &summaries, &config))
+        .collect();
+
+    let q4_full = bonus::compute_period_bonus(bonus::PeriodName::Q4Full, &summaries, &config);
+    let q4_partial = periods.last().expect("Q4Partial is always present");
+    let jan_remainder = bonus::january_remainder(q4_partial, &q4_full);
+
+    Ok(output::render(&summaries, &periods, &jan_remainder))
+}
