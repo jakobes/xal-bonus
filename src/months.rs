@@ -75,7 +75,7 @@ const DEDUCTIBLE_ACTIVITY_MARKER: &str = "unntatt i bonusberegning";
 fn is_deductible(transaction: &Transaction) -> bool {
     transaction
         .project_number
-        .map_or(false, |p| DEDUCTIBLE_PROJECT_NUMBERS.contains(&p))
+        .is_some_and(|p| DEDUCTIBLE_PROJECT_NUMBERS.contains(&p))
         || transaction
             .activity_name
             .contains(DEDUCTIBLE_ACTIVITY_MARKER)
@@ -188,6 +188,8 @@ mod tests {
             expected_billing_percentage: 0.75,
             primary_rate_nok_per_hour: 1500.0,
             vacation_activity_name: "Ferie".to_string(),
+            pension_rate_low: 0.05,
+            pension_rate_high: 0.05,
             internal_rate: vec![],
         }
     }

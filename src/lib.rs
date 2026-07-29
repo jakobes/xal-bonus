@@ -3,6 +3,7 @@ pub mod calendar;
 pub mod config;
 pub mod months;
 pub mod output;
+pub mod pension;
 pub mod transaction;
 
 use std::path::Path;
@@ -28,5 +29,17 @@ pub fn run(csv_path: &Path, config_path: &Path) -> Result<String, Box<dyn std::e
     let q4_partial = periods.last().expect("Q4Partial is always present");
     let jan_remainder = bonus::january_remainder(q4_partial, &q4_full);
 
-    Ok(output::render(&summaries, &periods, &jan_remainder))
+    let pension_periods: Vec<bonus::PeriodBonus> = periods
+        .iter()
+        .map(|period| pension::compute_period_pension(period.name, &summaries, &config, period))
+        .collect();
+    let pension_jan_remainder = pension::compute_january_remainder_pension(&config, &jan_remainder);
+
+    Ok(output::render(
+        &summaries,
+        &periods,
+        &jan_remainder,
+        &pension_periods,
+        &pension_jan_remainder,
+    ))
 }
