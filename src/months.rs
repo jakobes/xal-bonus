@@ -188,6 +188,8 @@ mod tests {
             expected_billing_percentage: 0.75,
             primary_rate_nok_per_hour: 1500.0,
             vacation_activity_name: "Ferie".to_string(),
+            pension_rate_low: 0.05,
+            pension_rate_high: 0.05,
             internal_rate: vec![],
         }
     }

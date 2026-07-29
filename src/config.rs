@@ -19,6 +19,8 @@ pub struct Config {
     pub expected_billing_percentage: f64,
     pub primary_rate_nok_per_hour: f64,
     pub vacation_activity_name: String,
+    pub pension_rate_low: f64,
+    pub pension_rate_high: f64,
     #[serde(default)]
     pub internal_rate: Vec<InternalRate>,
 }
@@ -43,6 +45,8 @@ ground_salary_factor_h2 = 6.5
 expected_billing_percentage = 0.75
 primary_rate_nok_per_hour = 1500
 vacation_activity_name = "Ferie"
+pension_rate_low = 0.05
+pension_rate_high = 0.05
 
 [[internal_rate]]
 project_number = 292
@@ -62,6 +66,8 @@ nok_per_hour = 1750
         assert_eq!(config.expected_billing_percentage, 0.75);
         assert_eq!(config.primary_rate_nok_per_hour, 1500.0);
         assert_eq!(config.vacation_activity_name, "Ferie");
+        assert_eq!(config.pension_rate_low, 0.05);
+        assert_eq!(config.pension_rate_high, 0.05);
     }
 
     #[test]
@@ -85,6 +91,8 @@ ground_salary_factor_h2 = 1.0
 expected_billing_percentage = 0.75
 primary_rate_nok_per_hour = 1500
 vacation_activity_name = "Ferie"
+pension_rate_low = 0.05
+pension_rate_high = 0.05
 "#;
         let config: Config = toml::from_str(minimal).unwrap();
         assert!(config.internal_rate.is_empty());

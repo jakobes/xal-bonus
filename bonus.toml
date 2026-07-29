@@ -11,6 +11,9 @@ primary_rate_nok_per_hour = 1500     # used only to price projected hours
 
 vacation_activity_name = "Ferie"
 
+pension_rate_low = 0.05      # employer OTP contribution below the 7.1G threshold
+pension_rate_high = 0.05     # employer OTP contribution above the 7.1G threshold
+
 [[internal_rate]]
 project_number = 292
 activity_name = "Mentor-2023"
