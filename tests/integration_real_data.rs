@@ -37,3 +37,21 @@ fn real_data_marks_jan_through_jun_as_actual_and_jul_onward_as_projected() {
         );
     }
 }
+
+#[test]
+fn real_data_report_includes_pension_column_and_summary() {
+    let csv_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("data/real_data.csv");
+    let config_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/real_data.toml");
+
+    let report =
+        bonus::run(&csv_path, &config_path).expect("pipeline should run end-to-end on real data");
+
+    assert!(
+        report.contains("Pension (NOK)"),
+        "expected a Pension (NOK) column header:\n{report}"
+    );
+    assert!(
+        report.contains("Pension: accumulated so far ="),
+        "expected an annual pension summary line:\n{report}"
+    );
+}
