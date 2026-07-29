@@ -3,6 +3,7 @@ pub mod calendar;
 pub mod config;
 pub mod months;
 pub mod output;
+pub mod pension;
 pub mod transaction;
 
 use std::path::Path;
