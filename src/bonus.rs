@@ -26,6 +26,24 @@ pub fn compute_bonus(months: &[PeriodMonthInputs]) -> f64 {
     (total_billed_nok / 2.0 - total_ground_salary * deductible_factor).max(0.0) / 1.12
 }
 
+pub(crate) fn g_value_for_month(key: MonthKey, config: &Config) -> f64 {
+    match key {
+        MonthKey::Jan
+        | MonthKey::Feb
+        | MonthKey::Mar
+        | MonthKey::Apr
+        | MonthKey::May
+        | MonthKey::Jun => config.g_value_h1,
+        MonthKey::Jul
+        | MonthKey::Aug
+        | MonthKey::Sep
+        | MonthKey::Oct
+        | MonthKey::Nov
+        | MonthKey::DecFirstHalf
+        | MonthKey::DecSecondHalf => config.g_value_h2,
+    }
+}
+
 pub fn ground_salary_for_month(key: MonthKey, config: &Config) -> f64 {
     match key {
         MonthKey::Jan
@@ -33,14 +51,16 @@ pub fn ground_salary_for_month(key: MonthKey, config: &Config) -> f64 {
         | MonthKey::Mar
         | MonthKey::Apr
         | MonthKey::May
-        | MonthKey::Jun => (config.g_value_h1 * config.ground_salary_factor_h1).floor() / 12.0,
+        | MonthKey::Jun => {
+            (g_value_for_month(key, config) * config.ground_salary_factor_h1).floor() / 12.0
+        }
         MonthKey::Jul
         | MonthKey::Aug
         | MonthKey::Sep
         | MonthKey::Oct
         | MonthKey::Nov
         | MonthKey::DecFirstHalf => {
-            (config.g_value_h2 * config.ground_salary_factor_h2).floor() / 12.0
+            (g_value_for_month(key, config) * config.ground_salary_factor_h2).floor() / 12.0
         }
         MonthKey::DecSecondHalf => 0.0,
     }
@@ -73,7 +93,7 @@ pub struct PeriodBonus {
 }
 
 /// Valid for Q1, Q2, Q3, Q4Partial, Q4Full. JanuaryRemainder is derived, not a month set.
-fn months_for_period(name: PeriodName) -> &'static [MonthKey] {
+pub(crate) fn months_for_period(name: PeriodName) -> &'static [MonthKey] {
     use MonthKey::*;
     match name {
         PeriodName::Q1 => &[Jan, Feb, Mar],
@@ -344,6 +364,27 @@ mod tests {
         assert_eq!(
             ground_salary_for_month(MonthKey::DecSecondHalf, &config),
             0.0
+        );
+    }
+
+    #[test]
+    fn g_value_for_month_h1_months_use_g_value_h1() {
+        let config = test_config();
+        assert_eq!(g_value_for_month(MonthKey::Jan, &config), config.g_value_h1);
+        assert_eq!(g_value_for_month(MonthKey::Jun, &config), config.g_value_h1);
+    }
+
+    #[test]
+    fn g_value_for_month_h2_months_use_g_value_h2() {
+        let config = test_config();
+        assert_eq!(g_value_for_month(MonthKey::Jul, &config), config.g_value_h2);
+        assert_eq!(
+            g_value_for_month(MonthKey::DecFirstHalf, &config),
+            config.g_value_h2
+        );
+        assert_eq!(
+            g_value_for_month(MonthKey::DecSecondHalf, &config),
+            config.g_value_h2
         );
     }
 
