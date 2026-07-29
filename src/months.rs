@@ -75,7 +75,7 @@ const DEDUCTIBLE_ACTIVITY_MARKER: &str = "unntatt i bonusberegning";
 fn is_deductible(transaction: &Transaction) -> bool {
     transaction
         .project_number
-        .map_or(false, |p| DEDUCTIBLE_PROJECT_NUMBERS.contains(&p))
+        .is_some_and(|p| DEDUCTIBLE_PROJECT_NUMBERS.contains(&p))
         || transaction
             .activity_name
             .contains(DEDUCTIBLE_ACTIVITY_MARKER)
