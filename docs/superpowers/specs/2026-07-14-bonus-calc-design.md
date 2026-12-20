@@ -37,8 +37,8 @@ Column → output mapping used by this tool:
 - `Prosjektnummer` / `Aktivitet Navn` → category detection (billable, vacation, deductible) and
   internal-rate lookup.
 
-`data/real_data.csv` is real 2026 data for employee 8 (Jan 2 – Jun 30) and doubles as an integration
-fixture. `test_data/test_data.csv` is a small fixture for quick iteration.
+`data/real_data.csv` is real 2026 data for employee 8 (Jan 2 – Jun 30) and is kept out of
+the repo. `test_data/test_data.csv` is a small fixture for quick iteration.
 
 ### Config (TOML, `--config` flag, default `bonus.toml`)
 
@@ -93,6 +93,10 @@ Parse CSV rows →
 matches `internal_rate`, recompute `amount = nok_per_hour × hours` (mirrors
 `internalrates.py::adjust_earnings_internal`).
 
+If a project has an internal rate but some of its zero-amount hours match no rate, the report ends
+with a warning. This catches activities that are renamed for a new year. `Timer` and `Beløp` accept
+both decimal points and decimal commas.
+
 Group into `MonthSummary` (13 buckets: Jan…Nov, Dec-1-15, Dec-16-31):
 
 - `capacity_hours` — from the calendar module.
@@ -104,17 +108,26 @@ Group into `MonthSummary` (13 buckets: Jan…Nov, Dec-1-15, Dec-16-31):
 
 ### Projection for incomplete months
 
-A month is **incomplete** if it falls after the latest date present in the CSV — not merely "has
-zero rows" (a month that happened but was all vacation/sick is real data with a genuine zero, not a
-projection target).
+The required `--as-of <YYYY-MM-DD>` argument states that the timesheet is complete through that
+date. The tool does not infer the date from the CSV, because an export can contain future vacation
+bookings and can end with leave or non-billable work.
 
-For incomplete months:
+Each month has two parts:
 
-    billed_hours = (capacity_hours - vacation_hours) × expected_billing_percentage
-    billed_nok   = billed_hours × primary_rate_nok_per_hour
+- **Through the as-of date:** only real rows count, so a month of sick leave is a genuine zero.
+- **After the as-of date:** billable rows are ignored and replaced by a projection.
 
-Every figure derived from an incomplete month is tagged `projected` and carried through to output
-labeling (see Output below).
+The projection for the second part is:
+
+    projected_hours = max(0, remaining_capacity - booked_vacation - booked_deductible)
+                      * expected_billing_percentage
+    billed_hours    = actual_hours + projected_hours
+    billed_nok      = actual_nok + projected_hours * primary_rate_nok_per_hour
+
+`vacation_hours` and `deductible_hours` always cover the whole month, including future bookings.
+
+A month is `projected` if it ends after the as-of date. The flag carries through to the periods and
+output labels (see Output below).
 
 ## Bonus formula
 
@@ -149,7 +162,7 @@ Human-readable table to stdout:
   marked `(projected)` if any of its constituent months were incomplete.
 - **Annual totals**: total vacation days, total billable fraction, total bonus — marked
   `(partially projected)` if any month in the year was incomplete.
-- Footer note: `* = estimated from expected billing % (no CSV data for this   month yet)`.
+- Footer note: `* = estimated from expected billing % for days after <as-of date>`.
 
 ## Testing strategy
 
@@ -176,9 +189,10 @@ Two independent layers, deliberately decoupled:
     salary from real lønn CSVs, which this tool doesn't consume (ground salary here comes from
     config G-value × factor instead).
 
-3.  **Integration smoke test** against `data/real_data.csv` (real 2026 data, Jan–Jun) — verifies the
-    full pipeline runs end-to-end and that Jul–Dec are correctly flagged as projected while Jan–Jun
-    are not.
+3.  **Integration tests** against `tests/fixtures/timesheet.csv`, a synthetic year built from the
+    template's monthly hours, with sick leave and internal-rate work added in Q2. The full pipeline
+    must reproduce the Excel outputs listed above, and a mid-July as-of date must combine actual and
+    projected hours. Real exports stay out of the repo.
 
 ## Open items to verify once real numbers are known
 

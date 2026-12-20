@@ -301,6 +301,20 @@ mod tests {
         assert_eq!(remainder.name, PeriodName::JanuaryRemainder);
     }
 
+    #[test]
+    fn january_remainder_is_projected_when_only_late_december_is() {
+        let period = |name, projected| PeriodBonus {
+            name,
+            nok: 0.0,
+            projected,
+        };
+        let remainder = january_remainder(
+            &period(PeriodName::Q4Partial, false),
+            &period(PeriodName::Q4Full, true),
+        );
+        assert!(remainder.projected);
+    }
+
     // --- deductible_factor path, not exercised by any Excel vector above (all have factor 1) ---
 
     #[test]
@@ -340,22 +354,23 @@ mod tests {
     // --- ground_salary_for_month ---
 
     #[test]
-    fn ground_salary_h1_months_use_h1_config() {
-        let config = test_config();
-        let expected = (config.g_value_h1 * config.ground_salary_factor_h1).floor() / 12.0;
-        assert_eq!(ground_salary_for_month(MonthKey::Jan, &config), expected);
-        assert_eq!(ground_salary_for_month(MonthKey::Jun, &config), expected);
-    }
+    fn ground_salary_rounds_the_annual_amount_down() {
+        let mut config = test_config();
+        config.g_value_h1 = 1201.0; // * 6.5 = 7806.5
+        config.g_value_h2 = 1203.0; // * 6.5 = 7819.5
 
-    #[test]
-    fn ground_salary_h2_months_use_h2_config() {
-        let config = test_config();
-        let expected = (config.g_value_h2 * config.ground_salary_factor_h2).floor() / 12.0;
-        assert_eq!(ground_salary_for_month(MonthKey::Jul, &config), expected);
-        assert_eq!(
-            ground_salary_for_month(MonthKey::DecFirstHalf, &config),
-            expected
-        );
+        for (key, annual) in [
+            (MonthKey::Jan, 7806.0),
+            (MonthKey::Jun, 7806.0),
+            (MonthKey::Jul, 7819.0),
+            (MonthKey::DecFirstHalf, 7819.0),
+        ] {
+            assert_eq!(
+                ground_salary_for_month(key, &config),
+                annual / 12.0,
+                "{key:?}"
+            );
+        }
     }
 
     #[test]

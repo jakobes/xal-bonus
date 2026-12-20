@@ -19,6 +19,11 @@ project_number = 292
 activity_name = "Mentor-2023"
 nok_per_hour = 1750
 
+[[internal_rate]]
+project_number = 292
+activity_name = "Mentor-2026"
+nok_per_hour = 1750
+
 # Project 470 ("Team KMA" / "Expert Consultant 2026") deliberately has no internal_rate entry
 # yet: the real NOK/hour rate is not confirmed (see design spec's "Open items to verify"). Until
 # it's filled in, those transactions keep their own CSV Belop, which is the correct-so-far price.

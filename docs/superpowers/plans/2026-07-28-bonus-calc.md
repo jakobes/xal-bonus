@@ -486,7 +486,7 @@ mod tests {
         let csv = format!(
             "{}\n{}\n",
             HEADER,
-            "10049;\"Hafslund Kraft AS\";\"976894677\";;\"Avdeling\";\"470\";\"Team KMA\";\"Software Development\";;\"Expert Consultant 2026\";;\"Avdeling\";\"8\";\"Employee Eight\";true;2026-07-01;7.50;27;true;;1936.00;14520.00;;;;",
+            "10049;\"Example Customer AS\";\"000000000\";;\"Avdeling\";\"470\";\"Team KMA\";\"Software Development\";;\"Expert Consultant 2026\";;\"Avdeling\";\"8\";\"Employee Eight\";true;2026-07-01;7.50;27;true;;1936.00;14520.00;;;;",
         );
         let transactions = load_transactions_from_reader(Cursor::new(csv), 8).unwrap();
         assert_eq!(transactions[0].project_number, Some(470));

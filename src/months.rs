@@ -1,7 +1,7 @@
 use crate::calendar::capacity_hours;
 use crate::config::Config;
 use crate::transaction::Transaction;
-use chrono::NaiveDate;
+use chrono::{Duration, NaiveDate};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum MonthKey {
@@ -87,79 +87,64 @@ fn is_billable(transaction: &Transaction, vacation_activity_name: &str) -> bool 
         && transaction.amount != 0.0
 }
 
+fn sum_hours(transactions: &[&Transaction], include: impl Fn(&Transaction) -> bool) -> f64 {
+    transactions
+        .iter()
+        .filter(|t| include(t))
+        .map(|t| t.hours)
+        .sum()
+}
+
+/// Summarizes each month of `year`, using real rows through `as_of` and a projection after it.
+///
+/// Billable rows after `as_of` are ignored because the projection replaces them. Vacation and
+/// deductible rows after `as_of` are planned absence: they count, and they reduce the projection.
 pub fn aggregate_months(
     year: i32,
     transactions: &[Transaction],
     config: &Config,
+    as_of: NaiveDate,
 ) -> Vec<MonthSummary> {
-    let last_date = transactions
-        .iter()
-        .filter(|t| is_billable(t, &config.vacation_activity_name))
-        .map(|t| t.date)
-        .max();
+    let is_vacation = |t: &Transaction| t.activity_name == config.vacation_activity_name;
+    let is_billable = |t: &Transaction| is_billable(t, &config.vacation_activity_name);
 
     ALL_MONTH_KEYS
         .iter()
         .map(|&key| {
             let (start, end) = month_range(year, key);
-            let capacity_hours = capacity_hours(start, end);
-            let projected = match last_date {
-                Some(last) => start > last,
-                None => true,
+            // First day to project: `start` if the month is all projected, `end` if none of it is.
+            let projection_start = if as_of < start {
+                start
+            } else if as_of >= end {
+                end
+            } else {
+                as_of + Duration::days(1)
             };
 
-            let month_transactions: Vec<&Transaction> = transactions
+            let (actual, upcoming): (Vec<&Transaction>, Vec<&Transaction>) = transactions
                 .iter()
                 .filter(|t| t.date >= start && t.date < end)
-                .collect();
+                .partition(|t| t.date < projection_start);
 
-            let vacation_hours: f64 = month_transactions
+            let upcoming_absence = sum_hours(&upcoming, |t| is_vacation(t) || is_deductible(t));
+            let projected_hours = (capacity_hours(projection_start, end) - upcoming_absence)
+                .max(0.0)
+                * config.expected_billing_percentage;
+            let actual_nok: f64 = actual
                 .iter()
-                .filter(|t| t.activity_name == config.vacation_activity_name)
-                .map(|t| t.hours)
+                .filter(|t| is_billable(t))
+                .map(|t| t.amount)
                 .sum();
 
-            if projected {
-                let deductible_hours = 0.0;
-                let billed_hours =
-                    (capacity_hours - vacation_hours) * config.expected_billing_percentage;
-                MonthSummary {
-                    key,
-                    capacity_hours,
-                    vacation_hours,
-                    deductible_hours,
-                    billed_hours,
-                    billed_nok: billed_hours * config.primary_rate_nok_per_hour,
-                    projected: true,
-                }
-            } else {
-                let deductible_hours: f64 = month_transactions
-                    .iter()
-                    .filter(|t| is_deductible(t))
-                    .map(|t| t.hours)
-                    .sum();
-
-                let billed_hours: f64 = month_transactions
-                    .iter()
-                    .filter(|t| is_billable(t, &config.vacation_activity_name))
-                    .map(|t| t.hours)
-                    .sum();
-
-                let billed_nok: f64 = month_transactions
-                    .iter()
-                    .filter(|t| is_billable(t, &config.vacation_activity_name))
-                    .map(|t| t.amount)
-                    .sum();
-
-                MonthSummary {
-                    key,
-                    capacity_hours,
-                    vacation_hours,
-                    deductible_hours,
-                    billed_hours,
-                    billed_nok,
-                    projected: false,
-                }
+            MonthSummary {
+                key,
+                capacity_hours: capacity_hours(start, end),
+                vacation_hours: sum_hours(&actual, is_vacation) + sum_hours(&upcoming, is_vacation),
+                deductible_hours: sum_hours(&actual, is_deductible)
+                    + sum_hours(&upcoming, is_deductible),
+                billed_hours: sum_hours(&actual, is_billable) + projected_hours,
+                billed_nok: actual_nok + projected_hours * config.primary_rate_nok_per_hour,
+                projected: projection_start < end,
             }
         })
         .collect()
@@ -215,9 +200,9 @@ mod tests {
     }
 
     #[test]
-    fn zero_row_month_before_last_csv_date_is_not_projected() {
+    fn zero_row_month_before_as_of_date_is_not_projected() {
         // Jan and Mar have data, Feb has none -- Feb must still be "not projected"
-        // because it falls before the CSV's last date (in March).
+        // because it ends before the as-of date.
         use crate::transaction::Transaction;
         let transactions = vec![
             Transaction {
@@ -235,7 +220,7 @@ mod tests {
                 amount: 10000.0,
             },
         ];
-        let summaries = aggregate_months(2026, &transactions, &base_config());
+        let summaries = aggregate_months(2026, &transactions, &base_config(), ymd(2026, 3, 31));
         let feb = summaries.iter().find(|s| s.key == MonthKey::Feb).unwrap();
         assert!(!feb.projected);
         assert_eq!(feb.billed_hours, 0.0);
@@ -256,7 +241,7 @@ mod tests {
             amount: 10000.0,
         }];
         let config = base_config();
-        let summaries = aggregate_months(2026, &transactions, &config);
+        let summaries = aggregate_months(2026, &transactions, &config, ymd(2026, 1, 31));
         let jul = summaries.iter().find(|s| s.key == MonthKey::Jul).unwrap();
 
         let expected_billed_hours = jul.capacity_hours * config.expected_billing_percentage;
@@ -275,18 +260,18 @@ mod tests {
         config.internal_rate = vec![crate::config::InternalRate {
             project_number: 470,
             activity_name: "Expert Consultant 2026".to_string(),
-            nok_per_hour: 1936.0,
+            nok_per_hour: 1500.0,
         }];
         apply_internal_rates(&mut transactions, &config.internal_rate);
 
-        let summaries = aggregate_months(2026, &transactions, &config);
+        let summaries = aggregate_months(2026, &transactions, &config, ymd(2026, 7, 31));
         let jul = summaries.iter().find(|s| s.key == MonthKey::Jul).unwrap();
 
         assert!(!jul.projected);
         assert!((jul.vacation_hours - 15.0).abs() < 1e-9); // two Ferie rows, 7.5h each
         assert!((jul.deductible_hours - 7.5).abs() < 1e-9); // one "unntatt i bonusberegning" row
         assert!((jul.billed_hours - 56.5).abs() < 1e-9);
-        assert!((jul.billed_nok - 109384.0).abs() < 1e-6);
+        assert!((jul.billed_nok - 84750.0).abs() < 1e-6);
     }
 
     #[test]
@@ -309,7 +294,7 @@ mod tests {
             },
         ];
         let config = base_config();
-        let summaries = aggregate_months(2026, &transactions, &config);
+        let summaries = aggregate_months(2026, &transactions, &config, ymd(2026, 7, 31));
 
         let jul = summaries.iter().find(|s| s.key == MonthKey::Jul).unwrap();
         assert!(!jul.projected);
@@ -349,7 +334,7 @@ mod tests {
             },
         ];
         let config = base_config();
-        let summaries = aggregate_months(2026, &transactions, &config);
+        let summaries = aggregate_months(2026, &transactions, &config, ymd(2026, 10, 31));
 
         let dec = summaries
             .iter()
@@ -367,5 +352,107 @@ mod tests {
             (dec.billed_nok - expected_billed_hours * config.primary_rate_nok_per_hour).abs()
                 < 1e-9
         );
+    }
+
+    fn row(date: NaiveDate, activity_name: &str, hours: f64, amount: f64) -> Transaction {
+        Transaction {
+            date,
+            project_number: Some(1),
+            activity_name: activity_name.to_string(),
+            hours,
+            amount,
+        }
+    }
+
+    fn summary_for(transactions: &[Transaction], as_of: NaiveDate, key: MonthKey) -> MonthSummary {
+        aggregate_months(2026, transactions, &base_config(), as_of)
+            .into_iter()
+            .find(|s| s.key == key)
+            .unwrap()
+    }
+
+    #[test]
+    fn month_containing_as_of_date_combines_actual_and_projected_hours() {
+        let transactions = [
+            row(ymd(2026, 7, 10), "Work", 7.5, 10_000.0),
+            row(ymd(2026, 7, 15), "Work", 7.5, 10_000.0),
+            // After the cutoff: replaced by the projection, not added to it.
+            row(ymd(2026, 7, 16), "Work", 7.5, 10_000.0),
+        ];
+        let jul = summary_for(&transactions, ymd(2026, 7, 15), MonthKey::Jul);
+
+        // Jul 16-31 has 12 workdays: 12 * 7.5 * 0.75 = 67.5 projected hours.
+        assert!(jul.projected);
+        assert!((jul.billed_hours - (15.0 + 67.5)).abs() < 1e-9);
+        assert!((jul.billed_nok - (20_000.0 + 67.5 * 1500.0)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn completed_month_with_only_sick_leave_is_a_genuine_zero() {
+        let transactions = [
+            row(ymd(2026, 6, 30), "Work", 7.5, 10_000.0),
+            row(ymd(2026, 7, 1), "Syk - unntatt i bonusberegning", 7.5, 0.0),
+        ];
+        let jul = summary_for(&transactions, ymd(2026, 7, 31), MonthKey::Jul);
+
+        assert!(!jul.projected);
+        assert_eq!(jul.billed_nok, 0.0);
+        assert_eq!(jul.deductible_hours, 7.5);
+    }
+
+    #[test]
+    fn booked_deductible_leave_reduces_the_projection() {
+        let transactions = [row(
+            ymd(2026, 8, 3),
+            "Permisjon - unntatt i bonusberegning",
+            7.5,
+            0.0,
+        )];
+        let aug = summary_for(&transactions, ymd(2026, 7, 31), MonthKey::Aug);
+
+        assert!(aug.projected);
+        assert_eq!(aug.deductible_hours, 7.5);
+        assert!((aug.billed_hours - (aug.capacity_hours - 7.5) * 0.75).abs() < 1e-9);
+    }
+
+    #[test]
+    fn projection_is_not_negative_when_booked_leave_exceeds_capacity() {
+        let transactions = [row(ymd(2026, 8, 3), "Ferie", 1000.0, 0.0)];
+        let aug = summary_for(&transactions, ymd(2026, 7, 31), MonthKey::Aug);
+
+        assert_eq!(aug.billed_hours, 0.0);
+        assert_eq!(aug.billed_nok, 0.0);
+    }
+
+    #[test]
+    fn as_of_on_the_first_day_of_a_month_keeps_that_day_actual() {
+        let transactions = [row(ymd(2026, 7, 1), "Work", 5.0, 10_000.0)];
+        let jul = summary_for(&transactions, ymd(2026, 7, 1), MonthKey::Jul);
+
+        // 22 of July's 23 workdays remain.
+        assert!(jul.projected);
+        assert!((jul.billed_hours - (5.0 + 22.0 * 7.5 * 0.75)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn projects_163_and_164_are_deductible() {
+        for (project_number, expected) in [(162, 0.0), (163, 7.5), (164, 7.5), (165, 0.0)] {
+            let transactions = [Transaction {
+                project_number: Some(project_number),
+                ..row(ymd(2026, 7, 1), "Work", 7.5, 0.0)
+            }];
+            let jul = summary_for(&transactions, ymd(2026, 7, 31), MonthKey::Jul);
+            assert_eq!(jul.deductible_hours, expected, "project {project_number}");
+        }
+    }
+
+    #[test]
+    fn vacation_and_deductible_rows_are_never_billed() {
+        for activity in ["Ferie", "Syk - unntatt i bonusberegning"] {
+            let transactions = [row(ymd(2026, 7, 1), activity, 7.5, 10_000.0)];
+            let jul = summary_for(&transactions, ymd(2026, 7, 31), MonthKey::Jul);
+            assert_eq!(jul.billed_hours, 0.0, "{activity}");
+            assert_eq!(jul.billed_nok, 0.0, "{activity}");
+        }
     }
 }

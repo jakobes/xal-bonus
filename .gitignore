@@ -1,1 +1,7 @@
 .aider*
+/target/
+/data/
+/other-implementation/
+*.xlsx
+
+docs/superpowers/

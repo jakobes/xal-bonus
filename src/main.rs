@@ -1,39 +1,20 @@
-use std::env;
-use std::path::PathBuf;
+use bonus::cli::{self, Command};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    let args: Vec<String> = env::args().collect();
-    let mut csv_path: Option<PathBuf> = None;
-    let mut config_path = PathBuf::from("bonus.toml");
-
-    let mut i = 1;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--config" => {
-                i += 1;
-                match args.get(i) {
-                    Some(value) => config_path = PathBuf::from(value),
-                    None => {
-                        eprintln!("--config requires a value");
-                        return ExitCode::FAILURE;
-                    }
-                }
-            }
-            other => csv_path = Some(PathBuf::from(other)),
+    let args = match cli::parse(std::env::args().skip(1)) {
+        Ok(Command::Help) => {
+            println!("{}", cli::USAGE);
+            return ExitCode::SUCCESS;
         }
-        i += 1;
-    }
-
-    let csv_path = match csv_path {
-        Some(path) => path,
-        None => {
-            eprintln!("usage: bonus <csv-path> [--config <path>]");
+        Ok(Command::Run(args)) => args,
+        Err(err) => {
+            eprintln!("error: {err}\n\n{}", cli::USAGE);
             return ExitCode::FAILURE;
         }
     };
 
-    match bonus::run(&csv_path, &config_path) {
+    match bonus::run(&args.csv_path, &args.config_path, args.as_of) {
         Ok(report) => {
             print!("{}", report);
             ExitCode::SUCCESS

@@ -1,5 +1,7 @@
 use crate::bonus::{PeriodBonus, PeriodName};
 use crate::months::{MonthKey, MonthSummary};
+use crate::transaction::UnpricedActivity;
+use chrono::NaiveDate;
 
 fn month_label(key: MonthKey) -> &'static str {
     match key {
@@ -47,6 +49,7 @@ pub fn render(
     january_remainder: &PeriodBonus,
     pension_periods: &[PeriodBonus],
     pension_january_remainder: &PeriodBonus,
+    as_of: NaiveDate,
 ) -> String {
     let mut out = String::new();
 
@@ -127,7 +130,9 @@ pub fn render(
         "Annual: vacation days = {:.1}, billable fraction = {:.1}%, total bonus = {:.2}{}\n",
         total_vacation_days, total_billable_fraction, total, annual_marker
     ));
-    out.push_str("* = estimated from expected billing % (no CSV data for this month yet)\n");
+    out.push_str(&format!(
+        "* = estimated from expected billing % for days after {as_of}\n"
+    ));
 
     let pension_accumulated: f64 = periods
         .iter()
@@ -150,11 +155,28 @@ pub fn render(
     out
 }
 
+/// One line per unpriced activity, or an empty string if there are none.
+pub fn render_warnings(unpriced: &[UnpricedActivity]) -> String {
+    unpriced
+        .iter()
+        .map(|activity| {
+            format!(
+                "Warning: {:.1} h on project {} \"{}\" count as 0 NOK: no matching internal_rate in the config\n",
+                activity.hours, activity.project_number, activity.activity_name
+            )
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::bonus::{PeriodBonus, PeriodName};
     use crate::months::{MonthKey, MonthSummary};
+
+    fn as_of() -> NaiveDate {
+        NaiveDate::from_ymd_opt(2026, 9, 30).unwrap()
+    }
 
     fn month(
         key: MonthKey,
@@ -255,6 +277,7 @@ mod tests {
             &sample_january_remainder(),
             &sample_pension_periods(),
             &sample_pension_january_remainder(),
+            as_of(),
         );
         let jan_line = report
             .lines()
@@ -277,13 +300,21 @@ mod tests {
             &sample_january_remainder(),
             &sample_pension_periods(),
             &sample_pension_january_remainder(),
+            as_of(),
         );
-        assert!(report.contains("Q1"));
-        assert!(report.contains("99897.32"));
-        assert!(report.contains("Q4-partial"));
-        assert!(report.contains("(projected)"));
-        assert!(report.contains("January-remainder"));
-        assert!(report.contains("39174.11"));
+        let row = |label: &str| {
+            let line = report.lines().find(|l| l.starts_with(label)).unwrap();
+            line.split_whitespace().collect::<Vec<_>>()
+        };
+        assert_eq!(row("Q1 "), ["Q1", "99897.32", "5000.00"]);
+        assert_eq!(
+            row("Q4-partial "),
+            ["Q4-partial", "52166.52", "2600.00", "(projected)"]
+        );
+        assert_eq!(
+            row("January-remainder "),
+            ["January-remainder", "39174.11", "1900.00", "(projected)"]
+        );
     }
 
     #[test]
@@ -294,6 +325,7 @@ mod tests {
             &sample_january_remainder(),
             &sample_pension_periods(),
             &sample_pension_january_remainder(),
+            as_of(),
         );
         assert!(report.contains("Pension (NOK)"));
         let q1_line = report
@@ -314,6 +346,7 @@ mod tests {
             &sample_january_remainder(),
             &sample_pension_periods(),
             &sample_pension_january_remainder(),
+            as_of(),
         );
         // Non-projected pension periods: Q1 (5000) + Q2 (4500) + Q3 (5200) = 14700
         // Projected: Q4-partial (2600) + January-remainder (1900) = 4500
@@ -339,6 +372,7 @@ mod tests {
                 nok: 0.0,
                 projected: false,
             },
+            as_of(),
         );
         assert!(
             !report.contains("-0.0"),
@@ -358,9 +392,15 @@ mod tests {
             &sample_january_remainder(),
             &sample_pension_periods(),
             &sample_pension_january_remainder(),
+            as_of(),
         );
-        assert!(report.contains("Total"));
-        assert!(report.contains("(partially projected)"));
-        assert!(report.contains("* = estimated from expected billing"));
+        let total_line = report.lines().find(|l| l.starts_with("Total")).unwrap();
+        let total: Vec<&str> = total_line.split_whitespace().collect();
+        assert_eq!(total, ["Total", "383636.61", "19200.00"]);
+        // 7.5 vacation hours = 1 day; 220 billed of 320 capacity hours = 68.75%.
+        assert!(report.contains(
+            "Annual: vacation days = 1.0, billable fraction = 68.8%, total bonus = 383636.61 (partially projected)"
+        ));
+        assert!(report.contains("* = estimated from expected billing % for days after 2026-09-30"));
     }
 }

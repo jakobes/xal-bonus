@@ -99,6 +99,13 @@ pension_rate_high = 0.05
     }
 
     #[test]
+    fn missing_required_field_is_an_error() {
+        let incomplete = SAMPLE_TOML.replace("pension_rate_low = 0.05", "");
+        let err = toml::from_str::<Config>(&incomplete).unwrap_err();
+        assert!(err.to_string().contains("pension_rate_low"), "{err}");
+    }
+
+    #[test]
     fn load_reads_and_parses_a_file() {
         let dir = std::env::temp_dir();
         let path = dir.join(format!("bonus_config_test_{}.toml", std::process::id()));
