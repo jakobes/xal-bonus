@@ -1,5 +1,6 @@
 use crate::config::Config;
 use crate::months::{MonthKey, MonthSummary};
+use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PeriodMonthInputs {
@@ -75,7 +76,7 @@ fn to_inputs(summary: &MonthSummary, config: &Config) -> PeriodMonthInputs {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum PeriodName {
     Q1,
     Q2,
@@ -173,6 +174,7 @@ mod tests {
             billed_hours: 0.0,
             billed_nok,
             projected,
+            hours_by_category: Default::default(),
         }
     }
 

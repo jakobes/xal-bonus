@@ -92,7 +92,7 @@ pub fn apply_internal_rates(transactions: &mut [Transaction], rates: &[InternalR
 }
 
 /// Hours on an activity that earns nothing although its project has an internal rate.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct UnpricedActivity {
     pub project_number: u32,
     pub activity_name: String,

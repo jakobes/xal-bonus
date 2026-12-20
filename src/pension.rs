@@ -73,6 +73,7 @@ mod tests {
             billed_hours: 0.0,
             billed_nok: 0.0,
             projected: false,
+            hours_by_category: Default::default(),
         }
     }
 

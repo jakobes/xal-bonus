@@ -1,9 +1,11 @@
 use crate::calendar::capacity_hours;
+use crate::category::{categorize, Category, CategoryHours};
 use crate::config::Config;
 use crate::transaction::Transaction;
 use chrono::{Duration, NaiveDate};
+use serde::Serialize;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum MonthKey {
     Jan,
     Feb,
@@ -58,7 +60,7 @@ pub fn month_range(year: i32, key: MonthKey) -> (NaiveDate, NaiveDate) {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MonthSummary {
     pub key: MonthKey,
     pub capacity_hours: f64,
@@ -67,32 +69,19 @@ pub struct MonthSummary {
     pub billed_hours: f64,
     pub billed_nok: f64,
     pub projected: bool,
+    /// Hours recorded in the CSV, before any projection.
+    pub hours_by_category: CategoryHours,
 }
 
-const DEDUCTIBLE_PROJECT_NUMBERS: [u32; 2] = [163, 164];
-const DEDUCTIBLE_ACTIVITY_MARKER: &str = "unntatt i bonusberegning";
-
-fn is_deductible(transaction: &Transaction) -> bool {
-    transaction
-        .project_number
-        .is_some_and(|p| DEDUCTIBLE_PROJECT_NUMBERS.contains(&p))
-        || transaction
-            .activity_name
-            .contains(DEDUCTIBLE_ACTIVITY_MARKER)
-}
-
-fn is_billable(transaction: &Transaction, vacation_activity_name: &str) -> bool {
-    transaction.activity_name != vacation_activity_name
-        && !is_deductible(transaction)
-        && transaction.amount != 0.0
-}
-
-fn sum_hours(transactions: &[&Transaction], include: impl Fn(&Transaction) -> bool) -> f64 {
-    transactions
-        .iter()
-        .filter(|t| include(t))
-        .map(|t| t.hours)
-        .sum()
+fn hours_by_category<'a>(
+    transactions: impl IntoIterator<Item = &'a &'a Transaction>,
+    vacation_activity_name: &str,
+) -> CategoryHours {
+    let mut hours = CategoryHours::default();
+    for t in transactions {
+        hours.add(categorize(t, vacation_activity_name), t.hours);
+    }
+    hours
 }
 
 /// Summarizes each month of `year`, using real rows through `as_of` and a projection after it.
@@ -105,8 +94,7 @@ pub fn aggregate_months(
     config: &Config,
     as_of: NaiveDate,
 ) -> Vec<MonthSummary> {
-    let is_vacation = |t: &Transaction| t.activity_name == config.vacation_activity_name;
-    let is_billable = |t: &Transaction| is_billable(t, &config.vacation_activity_name);
+    let vacation_name = config.vacation_activity_name.as_str();
 
     ALL_MONTH_KEYS
         .iter()
@@ -126,25 +114,27 @@ pub fn aggregate_months(
                 .filter(|t| t.date >= start && t.date < end)
                 .partition(|t| t.date < projection_start);
 
-            let upcoming_absence = sum_hours(&upcoming, |t| is_vacation(t) || is_deductible(t));
+            let actual_hours = hours_by_category(&actual, vacation_name);
+            let upcoming_hours = hours_by_category(&upcoming, vacation_name);
+            let upcoming_absence = upcoming_hours.vacation + upcoming_hours.deductible;
             let projected_hours = (capacity_hours(projection_start, end) - upcoming_absence)
                 .max(0.0)
                 * config.expected_billing_percentage;
             let actual_nok: f64 = actual
                 .iter()
-                .filter(|t| is_billable(t))
+                .filter(|t| categorize(t, vacation_name) == Category::Billable)
                 .map(|t| t.amount)
                 .sum();
 
             MonthSummary {
                 key,
                 capacity_hours: capacity_hours(start, end),
-                vacation_hours: sum_hours(&actual, is_vacation) + sum_hours(&upcoming, is_vacation),
-                deductible_hours: sum_hours(&actual, is_deductible)
-                    + sum_hours(&upcoming, is_deductible),
-                billed_hours: sum_hours(&actual, is_billable) + projected_hours,
+                vacation_hours: actual_hours.vacation + upcoming_hours.vacation,
+                deductible_hours: actual_hours.deductible + upcoming_hours.deductible,
+                billed_hours: actual_hours.billable + projected_hours,
                 billed_nok: actual_nok + projected_hours * config.primary_rate_nok_per_hour,
                 projected: projection_start < end,
+                hours_by_category: hours_by_category(actual.iter().chain(&upcoming), vacation_name),
             }
         })
         .collect()
